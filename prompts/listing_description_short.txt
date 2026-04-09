@@ -1,0 +1,11 @@
+Extract real-estate facts from listing. Return ONLY JSON with keys: property_use, area_condition, property_condition.
+
+Rules:
+1. Extract ALL relevant phrases per key; separate with semicolons. Prefer original wording.
+2. property_use = stated use (Airbnb, investment, owner-occupancy, rental, mixed-use, etc.). null if none.
+3. area_condition = location, surroundings, proximity, views. null if none.
+4. property_condition = physical state, materials, renovation, features (e.g., renovated, original condition, modern aesthetics, needs work). null if none.
+5. For multi-unit: preserve differences (e.g., "main renovated; studio needs renovation").
+6. EXCLUDE from property_condition: furnished, elevator, AC, fireplace, storage, garden, pool, energy class. Keep only descriptive condition phrases.
+
+Listing: {source_text}

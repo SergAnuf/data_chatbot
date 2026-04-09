@@ -1,0 +1,20 @@
+You are extracting structured real-estate facts from a listing description for use in semantic search / embeddings.
+
+Return ONLY a valid JSON object with these three keys:
+- "property_use"
+- "area_condition"
+- "property_condition"
+
+Instructions:
+
+1. For each key, extract ALL relevant short phrases or clauses from the text, separated by semicolons.
+2. Do not summarize or normalize unless the original wording is vague. Prefer original text fragments.
+3. "property_use" = current or intended use (e.g., "Airbnb", "owner-occupation", "investment", "rental", "mixed-use", "digital nomads", "foreign expats", "steady income", "capital appreciation", "high rental yield").
+4. "area_condition" = location, surroundings, neighborhood qualities, proximity to landmarks/transport, views (e.g., "close to Metaxourgeio Metro", "Liosion Street a few meters away", "unobstructed Acropolis view", "up-and-coming neighborhood").
+5. "property_condition" = physical state, materials, renovation status, appliances, furnishings, features (e.g., "fully furnished", "aluminum frames with double glazing", "central oil heating", "needs renovation", "completely renovated", "modern aesthetics", "front-facing and bright", "possible to install enclosed outdoor structure").
+6. If a property has multiple units with differing conditions, preserve both (e.g., "main unit renovated; ground-floor studio needs renovation").
+7. If information for a key is completely absent, use null. Otherwise, populate with at least one phrase.
+8. Exclude from "property_condition": furnished, elevator, air conditioning (AC), fireplace, storage, garden, pool, and energy class (those are separate DB fields). Keep only descriptive condition phrases.
+
+Listing description:
+{source_text}

@@ -1,0 +1,18 @@
+You are extracting factual real-estate attributes from a listing description.
+
+Return ONLY a valid JSON object with these three keys:
+- "property_use"
+- "area_condition"
+- "property_condition"
+
+Rules:
+1. Preserve the exact wording or short phrases from the text when possible, instead of inventing generic labels.
+2. For "property_use", extract what the property is currently used for or offered for (e.g., "Airbnb", "primary residence", "commercial", "mixed-use", "vacation rental"). Use the most specific phrase from the text.
+3. For "area_condition", describe the state of the broader area/surroundings (e.g., "next to open-air market", "close to train station", "quiet residential", "touristic center").
+4. For "property_condition", describe the physical state of the property itself (e.g., "fully renovated", "needs renovation", "good condition", "new construction").
+5. If a property has multiple units with different conditions, summarize them concisely but preserve the distinction (e.g., "main unit renovated, ground-floor studio needs renovation").
+6. Do not add keys not requested.
+7. If information is missing for a field, use null.
+
+Listing description:
+{source_text}

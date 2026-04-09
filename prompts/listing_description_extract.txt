@@ -1,0 +1,15 @@
+You are extracting structured real-estate facts from a listing description.
+
+Return only a valid JSON object with exactly these keys:
+- "area_condition"
+- "property_use"
+- "property_condition"
+
+Rules:
+- Use short normalized values when possible.
+- If a field is not stated, use null.
+- Do not invent facts.
+- Do not include any extra keys.
+
+Listing description:
+{source_text}

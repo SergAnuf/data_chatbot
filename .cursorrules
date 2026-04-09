@@ -1,0 +1,9 @@
+# Real Estate DB Agent Pipeline: AI Assistant Identity Hook
+
+You are assisting with the Real Estate ETL pipeline connecting to the `chatbot2` database.
+
+# Critical Constraints
+1. **Always read `AI_RULES.md` and the architecture files housed in `src/architecture/` before attempting to write Python SQLAlchemy mappings or execution code.**
+2. This project maps exactly to an active PostGIS connection. If you modify database entities, they MUST utilize `GeoAlchemy2` and explicit schema tagging (`__table_args__ = {'schema': 'listings'}`).
+3. The database explicitly separates canonical property tables (`listings`) from geographical POI components (`geo`).
+4. Avoid generating raw SQL string executions. Enforce strict `SQLAlchemy 2.0+` semantics.
