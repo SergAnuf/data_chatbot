@@ -3,11 +3,11 @@ import json
 import logging
 from pathlib import Path
 from string import Formatter
-from typing import Any, Type
+from typing import Any, Callable, Type
 
-from sqlalchemy import String, or_, select
+from sqlalchemy import String, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from src.config.settings import settings
 from src.db.connection import Base
@@ -25,8 +25,15 @@ class SafeFormatDict(dict):
 
 
 class LLMColumnEnricher:
-    def __init__(self, session: Session, llm_service: LLMService):
-        self.session = session
+    def __init__(self, session_or_factory: Session | Callable[[], Session], llm_service: LLMService):
+        if isinstance(session_or_factory, Session):
+            self.session_factory = sessionmaker(
+                autocommit=False,
+                autoflush=False,
+                bind=session_or_factory.get_bind(),
+            )
+        else:
+            self.session_factory = session_or_factory
         self.llm_service = llm_service
 
     def enrich_column(
@@ -38,51 +45,60 @@ class LLMColumnEnricher:
         batch_size: int = 20,
         force: bool = False,
         limit: int | None = None,
+        use_skip_locked: bool = False,
     ) -> int:
         self._validate_columns(model, source_col, target_col)
 
-        source_attr = getattr(model, source_col)
-        target_attr = getattr(model, target_col)
         prompt_template = self._load_prompt(prompt_path)
-
-        stmt = select(model).where(source_attr.isnot(None), source_attr != "")
-        if not force:
-            stmt = stmt.where(self._build_empty_target_filter(model, target_col, target_attr))
-        stmt = self._apply_stable_ordering(model, stmt)
-        if limit is not None:
-            stmt = stmt.limit(limit)
-
-        records = self.session.execute(stmt).scalars().all()
-        total_records = len(records)
+        total_records = self._count_records(model, source_col, target_col, force=force, limit=limit)
         logger.info("Found %s records in %s requiring enrichment.", total_records, model.__tablename__)
 
+        if total_records == 0:
+            logger.info("Finished enrichment. Successfully enriched 0 records.")
+            return 0
+
         updated_count = 0
-        for index in range(0, total_records, batch_size):
-            batch = records[index:index + batch_size]
-            batch_updated = 0
-            for record in batch:
-                try:
-                    source_text = getattr(record, source_col)
-                    prompt = self._render_prompt(prompt_template, record, source_text)
-                    extracted = self.llm_service.extract_json(prompt)
-                    setattr(record, target_col, self._serialize_for_column(model, target_col, extracted))
-                    updated_count += 1
-                    batch_updated += 1
-                except Exception as exc:
-                    logger.error("Failed to enrich record %s: %s", getattr(record, "id", "<unknown>"), exc)
-            try:
-                self.session.commit()
-                logger.info(
-                    "Processed batch %s, enriched %s/%s records so far.",
-                    index // batch_size + 1,
-                    updated_count,
-                    total_records,
+        batch_number = 0
+        while updated_count < total_records:
+            remaining = total_records - updated_count
+            current_batch_size = min(batch_size, remaining)
+            with self.session_factory() as session:
+                batch = self._fetch_batch(
+                    session=session,
+                    model=model,
+                    source_col=source_col,
+                    target_col=target_col,
+                    batch_size=current_batch_size,
+                    force=force,
+                    use_skip_locked=use_skip_locked,
                 )
-            except Exception as exc:
-                self.session.rollback()
-                updated_count -= batch_updated
-                logger.error("Failed to commit batch starting at index %s: %s", index, exc)
-                raise
+                if not batch:
+                    break
+
+                batch_number += 1
+                batch_updated = 0
+                for record in batch:
+                    try:
+                        source_text = getattr(record, source_col)
+                        prompt = self._render_prompt(prompt_template, record, source_text)
+                        extracted = self.llm_service.extract_json(prompt)
+                        setattr(record, target_col, self._serialize_for_column(model, target_col, extracted))
+                        batch_updated += 1
+                    except Exception as exc:
+                        logger.error("Failed to enrich record %s: %s", getattr(record, "id", "<unknown>"), exc)
+                try:
+                    session.commit()
+                    updated_count += batch_updated
+                    logger.info(
+                        "Processed batch %s, enriched %s/%s records so far.",
+                        batch_number,
+                        updated_count,
+                        total_records,
+                    )
+                except Exception as exc:
+                    session.rollback()
+                    logger.error("Failed to commit batch %s: %s", batch_number, exc)
+                    raise
 
         logger.info("Finished enrichment. Successfully enriched %s records.", updated_count)
         return updated_count
@@ -138,6 +154,52 @@ class LLMColumnEnricher:
             return stmt.order_by(*primary_keys)
         return stmt
 
+    def _count_records(
+        self,
+        model: Type,
+        source_col: str,
+        target_col: str,
+        force: bool,
+        limit: int | None,
+    ) -> int:
+        with self.session_factory() as session:
+            stmt = self._build_base_query(model, source_col, target_col, force)
+            count_stmt = select(func.count()).select_from(stmt.subquery())
+            total_records = session.execute(count_stmt).scalar_one()
+        if limit is not None:
+            return min(total_records, limit)
+        return total_records
+
+    def _fetch_batch(
+        self,
+        session: Session,
+        model: Type,
+        source_col: str,
+        target_col: str,
+        batch_size: int,
+        force: bool,
+        use_skip_locked: bool,
+    ) -> list[Any]:
+        stmt = self._build_base_query(model, source_col, target_col, force).limit(batch_size)
+        if use_skip_locked:
+            stmt = stmt.with_for_update(skip_locked=True)
+        return session.execute(stmt).scalars().all()
+
+    def _build_base_query(
+        self,
+        model: Type,
+        source_col: str,
+        target_col: str,
+        force: bool,
+    ) -> Any:
+        source_attr = getattr(model, source_col)
+        target_attr = getattr(model, target_col)
+
+        stmt = select(model).where(source_attr.isnot(None), source_attr != "")
+        if not force:
+            stmt = stmt.where(self._build_empty_target_filter(model, target_col, target_attr))
+        return self._apply_stable_ordering(model, stmt)
+
 
 def get_model_mapping() -> dict[str, Type]:
     return {
@@ -168,17 +230,22 @@ if __name__ == "__main__":
     parser.add_argument("--batch-size", type=int, default=settings.llm_batch_size, help="LLM batch size")
     parser.add_argument("--force", action="store_true", help="Reprocess rows even when target column is already filled")
     parser.add_argument("--limit", type=int, default=None, help="Maximum number of rows to process")
+    parser.add_argument(
+        "--skip-locked",
+        action="store_true",
+        help="Claim rows with FOR UPDATE SKIP LOCKED so multiple workers can run safely in parallel",
+    )
     args = parser.parse_args()
     selected_model = model_mapping[args.model]
 
-    with SessionLocal() as session:
-        enricher = LLMColumnEnricher(session, LLMService())
-        enricher.enrich_column(
-            model=selected_model,
-            source_col=args.source,
-            target_col=args.target,
-            prompt_path=args.prompt,
-            batch_size=args.batch_size,
-            force=args.force,
-            limit=args.limit,
-        )
+    enricher = LLMColumnEnricher(SessionLocal, LLMService())
+    enricher.enrich_column(
+        model=selected_model,
+        source_col=args.source,
+        target_col=args.target,
+        prompt_path=args.prompt,
+        batch_size=args.batch_size,
+        force=args.force,
+        limit=args.limit,
+        use_skip_locked=args.skip_locked,
+    )
