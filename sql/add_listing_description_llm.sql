@@ -1,2 +1,2 @@
-ALTER TABLE listings.listing
-ADD COLUMN IF NOT EXISTS description_llm JSONB;
+SELECT count(*) FROM listing
+where description is NULL

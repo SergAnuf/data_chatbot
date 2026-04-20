@@ -3,8 +3,17 @@
 ## Mandatory Initial Context Reading
 Any AI coding assistant opening this repository **MUST** prioritize understanding the architectural constraints mapping out the `chatbot2` database before generating any Python database code.
 Read these files first:
-1. `src/architecture/database_intent.md`
-2. `src/architecture/chatbot2_database_description.md`
+1. `DESIGN_SPEC.md`
+2. `tech_task.md`
+3. `src/architecture/database_intent.md`
+4. `src/architecture/chatbot2_database_description.md`
+5. `src/architecture/capability_search_listings.md`
+
+Default implementation mode:
+- work capability-by-capability
+- start with `search_listings`
+- audit the existing schema before adding columns or tables
+- make the smallest schema/model changes that unlock the active capability
 
 ## 1. Scope & Rules of Engagement
 - **Role:** This repository acts as specialized ETL/Processing architecture bridging external APIs (Google Translate, Google Places API) and a robust canonical database (`chatbot2`).

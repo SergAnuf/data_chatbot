@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, BigInteger, String, Float, DateTime, Boolean, Numeric, ForeignKey
+from sqlalchemy import Column, Integer, BigInteger, String, Float, DateTime, Boolean, Numeric, ForeignKey,Text
 from sqlalchemy.dialects.postgresql import JSONB, HSTORE
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
@@ -55,6 +55,20 @@ class Listing(Base):
 
     # Relationships
     geo_features = relationship("ListingGeoFeatures", back_populates="listing", uselist=False)
+
+
+
+class Park(Base):
+    __tablename__ = "parks"
+    __table_args__ = {"schema": "geo"}
+
+    park_id = Column(BigInteger, primary_key=True)
+    osm_id = Column(BigInteger)
+    name = Column(Text)
+    name_en = Column(Text)
+    leisure = Column(Text)
+    geom = Column(Geometry('POLYGON', srid=4326))
+    area_m2 = Column(Float)
 
 
 class ListingGeoFeatures(Base):
@@ -120,3 +134,18 @@ class GeoGym(Base):
     name = Column(String)
     rating = Column(Float)
     geom = Column(Geometry('POINT', srid=4326))
+
+
+class GeoSearchCircle(Base):
+    __tablename__ = "search_circles"
+    __table_args__ = {'schema': 'geo'}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    search_label = Column(String, nullable=False)
+    place_type = Column(String, nullable=False)
+    radius_m = Column(Integer, nullable=False)
+    overlap_ratio = Column(Float, nullable=False)
+    center_lat = Column(Float, nullable=False)
+    center_lng = Column(Float, nullable=False)
+    center_geom = Column(Geometry('POINT', srid=4326), nullable=False)
+    circle_geom = Column(Geometry('POLYGON', srid=4326), nullable=False)

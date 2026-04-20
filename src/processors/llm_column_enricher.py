@@ -5,7 +5,7 @@ from pathlib import Path
 from string import Formatter
 from typing import Any, Callable, Type
 
-from sqlalchemy import String, func, or_, select
+from sqlalchemy import String, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -54,6 +54,7 @@ class LLMColumnEnricher:
         logger.info("Found %s records in %s requiring enrichment.", total_records, model.__tablename__)
 
         if total_records == 0:
+            self._log_zero_match_diagnostics(model, source_col, target_col, force)
             logger.info("Finished enrichment. Successfully enriched 0 records.")
             return 0
 
@@ -169,6 +170,47 @@ class LLMColumnEnricher:
         if limit is not None:
             return min(total_records, limit)
         return total_records
+
+    def _count_with_filters(self, model: Type, *filters: Any) -> int:
+        with self.session_factory() as session:
+            stmt = select(func.count()).select_from(model).where(*filters)
+            return session.execute(stmt).scalar_one()
+
+    def _log_zero_match_diagnostics(self, model: Type, source_col: str, target_col: str, force: bool) -> None:
+        if force:
+            return
+
+        source_attr = getattr(model, source_col)
+        target_attr = getattr(model, target_col)
+        empty_target_filter = self._build_empty_target_filter(model, target_col, target_attr)
+        source_present_filter = and_(source_attr.isnot(None), source_attr != "")
+        source_missing_filter = or_(source_attr.is_(None), source_attr == "")
+
+        target_pending = self._count_with_filters(model, empty_target_filter)
+        if target_pending == 0:
+            return
+
+        source_missing_for_pending = self._count_with_filters(
+            model,
+            empty_target_filter,
+            source_missing_filter,
+        )
+        source_ready_for_pending = self._count_with_filters(
+            model,
+            empty_target_filter,
+            source_present_filter,
+        )
+
+        logger.warning(
+            "Target column %s is empty for %s rows, but only %s rows also have a usable %s value. "
+            "%s rows are skipped because %s is NULL or ''.",
+            target_col,
+            target_pending,
+            source_ready_for_pending,
+            source_col,
+            source_missing_for_pending,
+            source_col,
+        )
 
     def _fetch_batch(
         self,

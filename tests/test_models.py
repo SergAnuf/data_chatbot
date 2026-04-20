@@ -6,7 +6,8 @@ from src.db.models import (
     Listing,
     ListingGeoFeatures,
     EducationPoint,
-    Sport
+    Sport,
+    Park
 )
 
 MODELS = [
@@ -15,6 +16,7 @@ MODELS = [
     ListingGeoFeatures,
     EducationPoint,
     Sport,
+    Park
 ]
 
 @pytest.fixture(scope="function")
