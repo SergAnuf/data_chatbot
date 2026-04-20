@@ -73,6 +73,20 @@ Key source modules:
 
 ## Utilities
 
+### Google Places Single-Circle Test
+You can run one live Google Places nearby search against a single search circle generated from the ETL Athens bounds and polygon filters. This is useful for validating a place type such as `school` before running a wider ingestion.
+
+Example:
+```bash
+python -m src.pipeline.etl test-circle --place-type school --radius 700 --circle-index 1 --max-pages 1 --sample-size 10
+```
+
+This command:
+- generates the ETL search circles from `src/pipeline/etl.py`
+- picks one circle by index
+- runs a Google Places nearby search for that one circle
+- prints a small sample of results without writing anything to the database
+
 ### Table Translator
 You can use `src/processors/table_translator.py` to translate database columns directly using the Google Translate API. The script translates batches for rows where the target column is empty.
 

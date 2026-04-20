@@ -37,6 +37,21 @@ class GeoService:
 
         return self._deduplicate_places(results)
 
+    def fetch_places_for_circle(
+        self,
+        center_lat: float,
+        center_lng: float,
+        radius: int,
+        type: str,
+        max_pages: int = 3,
+    ) -> list[dict]:
+        return self.fetch_places(
+            location=f"{center_lat},{center_lng}",
+            radius=radius,
+            type=type,
+            max_pages=max_pages,
+        )
+
     def fetch_places_in_bounds(
         self,
         bounds: tuple[float, float, float, float],

@@ -3,6 +3,7 @@ from src.db.connection import engine
 from src.services.geo import GeoService
 from src.services.translate import TranslateService
 from src.db.models import Base, EducationPoint, Sport, GeoCafe, GeoSearchCircle
+import argparse
 
 GREATER_ATHENS_BOUNDS = (37.84, 23.58, 38.10, 23.93)
 GREATER_ATHENS_SEA_EXCLUSION = [
@@ -50,6 +51,30 @@ GREATER_ATHENS_SOUTH_CENTRAL_INCLUSION = [
     (37.935, 23.745),
     (37.885, 23.745),
 ]
+GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION = [
+    (37.84, 23.74091),
+    (37.93, 23.74091),
+    (37.93, 23.75891),
+    (37.84, 23.75891),
+]
+GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION_EAST = [
+    (37.84, 23.75288),
+    (37.93, 23.75288),
+    (37.93, 23.77088),
+    (37.84, 23.77088),
+]
+GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION_NORTH = [
+    (37.89658, 23.74091),
+    (37.98658, 23.74091),
+    (37.98658, 23.75891),
+    (37.89658, 23.75891),
+]
+GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION_NORTH_EAST = [
+    (37.89658, 23.75288),
+    (37.98658, 23.75288),
+    (37.98658, 23.77088),
+    (37.89658, 23.77088),
+]
 
 
 def athens_exclusion_polygons() -> list[list[tuple[float, float]]]:
@@ -64,7 +89,13 @@ def athens_exclusion_polygons() -> list[list[tuple[float, float]]]:
 
 
 def athens_inclusion_polygons() -> list[list[tuple[float, float]]]:
-    return [GREATER_ATHENS_SOUTH_CENTRAL_INCLUSION]
+    return [
+        GREATER_ATHENS_SOUTH_CENTRAL_INCLUSION,
+        GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION,
+        GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION_EAST,
+        GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION_NORTH,
+        GREATER_ATHENS_SOUTH_CENTRAL_VERTICAL_INCLUSION_NORTH_EAST,
+    ]
 
 
 def translate_geo_names():
@@ -179,14 +210,116 @@ def materialize_search_circles(
     finally:
         session.close()
 
+
+def test_google_places_single_circle(
+    place_type: str = "school",
+    radius: int = 700,
+    overlap_ratio: float = 0.25,
+    circle_index: int = 1,
+    max_pages: int = 3,
+    sample_size: int = 10,
+):
+    """
+    Runs one Google Places nearby search using a single generated ETL search
+    circle and prints the results without writing to the database.
+    """
+    print("Testing Google Places on one ETL search circle...")
+    geo_service = GeoService()
+
+    circles = geo_service.build_search_circles(
+        bounds=GREATER_ATHENS_BOUNDS,
+        radius=radius,
+        overlap_ratio=overlap_ratio,
+        exclusion_polygons=athens_exclusion_polygons(),
+        inclusion_polygons=athens_inclusion_polygons(),
+    )
+
+    if not circles:
+        raise ValueError("No search circles were generated for the configured bounds.")
+
+    if circle_index < 1 or circle_index > len(circles):
+        raise ValueError(f"circle_index must be between 1 and {len(circles)}.")
+
+    circle = circles[circle_index - 1]
+    results = geo_service.fetch_places_for_circle(
+        center_lat=circle["center_lat"],
+        center_lng=circle["center_lng"],
+        radius=radius,
+        type=place_type,
+        max_pages=max_pages,
+    )
+
+    print(
+        "Circle "
+        f"{circle_index}/{len(circles)} center=({circle['center_lat']}, {circle['center_lng']}) "
+        f"radius={radius}m type={place_type}"
+    )
+    print(f"Retrieved {len(results)} unique Google Places results.")
+
+    for idx, result in enumerate(results[:sample_size], start=1):
+        location = result.get("geometry", {}).get("location", {})
+        print(
+            f"{idx}. {result.get('name', '<unnamed>')} "
+            f"(place_id={result.get('place_id')}, "
+            f"rating={result.get('rating')}, "
+            f"lat={location.get('lat')}, lng={location.get('lng')})"
+        )
+
+    return results
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run ETL utilities for translation and Google Places.")
+    subparsers = parser.add_subparsers(dest="command")
+
+    subparsers.add_parser("translate", help="Translate geo names into English.")
+
+    places_parser = subparsers.add_parser("places", help="Fetch Google Places amenities into the database.")
+    places_parser.add_argument("--place-type", default="cafe")
+    places_parser.add_argument("--radius", type=int, default=1500)
+
+    circles_parser = subparsers.add_parser("search-circles", help="Materialize generated Google search circles.")
+    circles_parser.add_argument("--place-type", default="cafe")
+    circles_parser.add_argument("--radius", type=int, default=700)
+    circles_parser.add_argument("--overlap-ratio", type=float, default=0.25)
+    circles_parser.add_argument("--search-label", default="greater_athens")
+
+    test_circle_parser = subparsers.add_parser(
+        "test-circle",
+        help="Run one Google Places nearby search using a single generated ETL circle.",
+    )
+    test_circle_parser.add_argument("--place-type", default="school")
+    test_circle_parser.add_argument("--radius", type=int, default=700)
+    test_circle_parser.add_argument("--overlap-ratio", type=float, default=0.25)
+    test_circle_parser.add_argument("--circle-index", type=int, default=1)
+    test_circle_parser.add_argument("--max-pages", type=int, default=3)
+    test_circle_parser.add_argument("--sample-size", type=int, default=10)
+
+    return parser
+
 if __name__ == "__main__":
-    import sys
-    args = sys.argv[1:]
-    if "translate" in args:
+    parser = build_parser()
+    args = parser.parse_args()
+
+    if args.command == "translate":
         translate_geo_names()
-    elif "places" in args:
-        fetch_amenities_from_google()
-    elif "search-circles" in args:
-        materialize_search_circles()
+    elif args.command == "places":
+        fetch_amenities_from_google(place_type=args.place_type, radius=args.radius)
+    elif args.command == "search-circles":
+        materialize_search_circles(
+            place_type=args.place_type,
+            radius=args.radius,
+            overlap_ratio=args.overlap_ratio,
+            search_label=args.search_label,
+        )
+    elif args.command == "test-circle":
+        test_google_places_single_circle(
+            place_type=args.place_type,
+            radius=args.radius,
+            overlap_ratio=args.overlap_ratio,
+            circle_index=args.circle_index,
+            max_pages=args.max_pages,
+            sample_size=args.sample_size,
+        )
     else:
-        print("Specify pipeline to run: 'python -m src.pipeline.etl translate', 'python -m src.pipeline.etl places', or 'python -m src.pipeline.etl search-circles'")
+        parser.print_help()

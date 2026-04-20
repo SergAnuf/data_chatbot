@@ -66,6 +66,28 @@ def test_fetch_places_in_bounds_aggregates_grid_results_without_duplicates():
     assert any(place["place_id"] == "shared" for place in results)
 
 
+def test_fetch_places_for_circle_formats_location_and_delegates():
+    service = RecordingGeoService()
+
+    results = service.fetch_places_for_circle(
+        center_lat=37.9838,
+        center_lng=23.7275,
+        radius=700,
+        type="school",
+        max_pages=2,
+    )
+
+    assert results[0]["place_id"] == "37.9838,23.7275-1"
+    assert service.fetch_calls == [
+        {
+            "location": "37.9838,23.7275",
+            "radius": 700,
+            "type": "school",
+            "max_pages": 2,
+        }
+    ]
+
+
 def test_build_search_circles_returns_center_and_polygon_wkts():
     service = GeoService(client=FakePlacesClient(), page_delay_seconds=0)
 
