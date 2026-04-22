@@ -73,19 +73,74 @@ Key source modules:
 
 ## Utilities
 
-### Google Places Single-Circle Test
-You can run one live Google Places nearby search against a single search circle generated from the ETL Athens bounds and polygon filters. This is useful for validating a place type such as `school` before running a wider ingestion.
+### Google Places ETL
+The Google Places ETL now uses persisted rows from `geo.search_circles` as the source of truth for where to search. For DB-backed runs, each search uses the stored `center_lat`, `center_lng`, and `radius_m` from those rows instead of regenerating circles in code.
 
-Example:
-```bash
-python -m src.pipeline.etl test-circle --place-type school --radius 700 --circle-index 1 --max-pages 1 --sample-size 10
-```
+There are two relevant commands:
 
-This command:
-- generates the ETL search circles from `src/pipeline/etl.py`
-- picks one circle by index
-- runs a Google Places nearby search for that one circle
-- prints a small sample of results without writing anything to the database
+1. `test-circle`
+   Use this to inspect one stored search circle and print sample results. For `school`, it also writes new rows into `geo.schools_google`.
+
+   Example:
+   ```bash
+   python -m src.pipeline.etl test-circle --place-type school --circle-index 1 --max-pages 1 --sample-size 10
+   ```
+
+   For `school`, this command:
+   - loads circles from `geo.search_circles`, ordered by `id`
+   - selects one circle by index
+   - calls Google Places with that row's stored radius
+   - prints sample results
+   - inserts only new rows into `geo.schools_google`
+
+2. `sync-places`
+   Use this to run a generic Google Places sync into any reflected database table. The command accepts:
+   - `--place-type`: Google Places type, such as `school` or `cafe`
+   - either `--all-circles` or `--circle-ids ...`: which persisted `geo.search_circles` rows to search
+   - `--target-table`: destination table name
+   - `--field-map`: JSON object mapping scraped values into target columns
+
+   Supported mapping keys:
+   - plain Google result paths such as `place_id`, `rating`, `geometry.location.lat`
+   - `result.<path>`
+   - `__circle_id__`
+   - `circle.<attribute>`
+
+   Automatic destination mappings:
+   - if the destination table has a `name` column and you do not map it explicitly,
+     `sync-places` will fill it from the Google Places `name` field
+
+   Generic example:
+   ```bash
+   python -m src.pipeline.etl sync-places \
+     --place-type school \
+     --all-circles \
+     --target-table geo.schools_google \
+     --field-map '{"place_id":"id","__circle_id__":"circle_id","geometry.location.lat":"latitude","geometry.location.lng":"longitude","rating":"ranking"}' \
+     --max-pages 1
+   ```
+
+   Target specific circles:
+   ```bash
+   python -m src.pipeline.etl sync-places \
+     --place-type school \
+     --circle-ids 1 2 3 \
+     --target-table geo.schools_google \
+     --field-map '{"place_id":"id","__circle_id__":"circle_id","geometry.location.lat":"latitude","geometry.location.lng":"longitude","rating":"ranking"}'
+   ```
+
+Operational behavior:
+- the destination table must already exist in PostgreSQL
+- the destination table must have exactly one primary key column
+- the field map must populate that primary key column
+- duplicate Google places are skipped by primary key, so overlapping circles keep the first circle where a place was found
+- for `geo.schools_google`, the intended mapping is:
+  - `id = place_id`
+  - `name = name` when the table includes a `name` column
+  - `circle_id = geo.search_circles.id`
+  - `latitude = geometry.location.lat`
+  - `longitude = geometry.location.lng`
+  - `ranking = rating`
 
 ### Table Translator
 You can use `src/processors/table_translator.py` to translate database columns directly using the Google Translate API. The script translates batches for rows where the target column is empty.

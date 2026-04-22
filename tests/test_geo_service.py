@@ -52,6 +52,21 @@ def test_fetch_places_follows_pagination_and_deduplicates():
     assert [place["place_id"] for place in results] == ["a", "b", "c"]
 
 
+def test_deduplicate_places_keeps_the_first_occurrence():
+    results = GeoService._deduplicate_places(
+        [
+            {"place_id": "a", "name": "First name"},
+            {"place_id": "a", "name": "Later name"},
+            {"place_id": "b", "name": "Other"},
+        ]
+    )
+
+    assert results == [
+        {"place_id": "a", "name": "First name"},
+        {"place_id": "b", "name": "Other"},
+    ]
+
+
 def test_fetch_places_in_bounds_aggregates_grid_results_without_duplicates():
     service = RecordingGeoService()
 

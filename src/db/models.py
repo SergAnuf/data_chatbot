@@ -54,7 +54,7 @@ class Listing(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
     # Relationships
-    geo_features = relationship("ListingGeoFeatures", back_populates="listing", uselist=False)
+
 
 
 
@@ -73,18 +73,51 @@ class Park(Base):
 
 class ListingGeoFeatures(Base):
     __tablename__ = "listing_geo_features"
-    __table_args__ = {'schema': 'listings'}
+    __table_args__ = {"schema": "listings"}
 
-    listing_id = Column(BigInteger, ForeignKey('listings.listing.id', ondelete='CASCADE'), primary_key=True)
-    
+    listing_id = Column(
+        BigInteger,
+        ForeignKey("listings.listing.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    nearest_metro_station_m = Column(Float)
+    metro_stations_within_1000m = Column(Integer)
+
+    nearest_kindergarten_m = Column(Float)
+    kindergartens_within_1000m = Column(Integer)
+
     nearest_school_m = Column(Float)
-    nearest_supermarket_m = Column(Float)
-    nearest_cafe_m = Column(Float)
-    # ... extensible ...
+    schools_within_1000m = Column(Integer)
 
-    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    nearest_college_m = Column(Float)
+    colleges_within_2000m = Column(Integer)
 
-    listing = relationship("Listing", back_populates="geo_features")
+    nearest_university_m = Column(Float)
+    universities_within_2000m = Column(Integer)
+
+    nearest_playground_m = Column(Float)
+    playgrounds_within_1000m = Column(Integer)
+
+    nearest_park_m = Column(Float)
+    parks_within_1000m = Column(Integer)
+    total_park_area_within_1000m2 = Column(Float)
+
+    nearest_sports_facility_m = Column(Float)
+    sports_facilities_within_2000m = Column(Integer)
+
+    nearest_parking_m = Column(Float)
+    parkings_within_500m = Column(Integer)
+    total_parking_area_within_500m2 = Column(Float)
+
+    dist_to_coast_m = Column(Float)
+
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+    distance_to_center = Column(Float)
+    by_the_sea = Column(Boolean)
+
+    colleges_within_1000m = Column(Integer)
+    universities_within_1000m = Column(Integer)
 
 
 # ==========================================
@@ -134,6 +167,19 @@ class GeoGym(Base):
     name = Column(String)
     rating = Column(Float)
     geom = Column(Geometry('POINT', srid=4326))
+
+
+class GeoSchoolGoogle(Base):
+    __tablename__ = "schools_google"
+    __table_args__ = {"schema": "geo"}
+
+    id = Column(String, primary_key=True)
+    circle_id = Column(Integer, nullable=False)
+    name = Column(String, nullable=False)
+    name_en = Column(String, nullable=False)
+    latitude = Column(Float)
+    longitude = Column(Float)
+    ranking = Column(Float)
 
 
 class GeoSearchCircle(Base):

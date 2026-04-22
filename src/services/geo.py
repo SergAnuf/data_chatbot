@@ -8,7 +8,10 @@ from src.config.settings import settings
 
 class GeoService:
     def __init__(self, client=None, page_delay_seconds: float = 2.0):
-        self.client = client or googlemaps.Client(key=settings.google_places_api_key)
+        self.client = client or googlemaps.Client(
+            key=settings.google_places_api_key,
+            requests_kwargs={"timeout": settings.google_places_timeout_seconds},
+        )
         self.page_delay_seconds = page_delay_seconds
 
     def fetch_places(self, location: str, radius: int, type: str, max_pages: int = 3):
@@ -132,7 +135,7 @@ class GeoService:
         deduped = {}
         for place in places:
             place_id = place.get("place_id")
-            if place_id:
+            if place_id and place_id not in deduped:
                 deduped[place_id] = place
         return list(deduped.values())
 

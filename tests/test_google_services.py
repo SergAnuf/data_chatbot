@@ -1,13 +1,19 @@
 import pytest
 import os
+from types import SimpleNamespace
 import googlemaps
 from google.cloud import translate_v2 as translate
+from sqlalchemy import Column, Float, Integer, MetaData, String, Table, create_engine
+from sqlalchemy.orm import Session
 from src.config.settings import settings
 from src.services.geo import GeoService
 from src.pipeline.etl import (
     GREATER_ATHENS_BOUNDS,
     athens_exclusion_polygons,
     athens_inclusion_polygons,
+    sync_google_places_to_table,
+    sync_schools_google,
+    sync_schools_google_for_circle,
 )
 
 def test_google_maps_connection():
@@ -112,3 +118,245 @@ def test_google_places_finds_schools_for_one_etl_circle():
         )
     except Exception as e:
         pytest.fail(f"Google Places school lookup for one ETL circle failed: {e}")
+
+
+class FakeSession:
+    def __init__(self, existing=None):
+        self.existing = existing or {}
+        self.added = []
+
+    def get(self, model, key):
+        return self.existing.get(key)
+
+    def add(self, obj):
+        self.added.append(obj)
+        self.existing[obj.id] = obj
+
+
+class FakeSchoolGeoService:
+    def fetch_places_for_circle(self, center_lat, center_lng, radius, type, max_pages):
+        mapping = {
+            (37.1, 23.1): [
+                {
+                    "place_id": "school-a",
+                    "name": "School A",
+                    "rating": 4.5,
+                    "geometry": {"location": {"lat": 37.11, "lng": 23.11}},
+                }
+            ],
+            (37.2, 23.2): [
+                {
+                    "place_id": "school-a",
+                    "name": "School A Updated",
+                    "rating": 4.8,
+                    "geometry": {"location": {"lat": 37.22, "lng": 23.22}},
+                },
+                {
+                    "place_id": "school-b",
+                    "name": "School B",
+                    "rating": 4.1,
+                    "geometry": {"location": {"lat": 37.23, "lng": 23.23}},
+                },
+            ],
+        }
+        return mapping[(center_lat, center_lng)]
+
+
+def build_places_target_table():
+    engine = create_engine("sqlite:///:memory:")
+    metadata = MetaData()
+    table = Table(
+        "places_google",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("circle_id", Integer, nullable=False),
+        Column("latitude", Float),
+        Column("longitude", Float),
+        Column("ranking", Float),
+    )
+    metadata.create_all(engine)
+    return engine, table
+
+
+def build_places_target_table_with_name():
+    engine = create_engine("sqlite:///:memory:")
+    metadata = MetaData()
+    table = Table(
+        "places_google",
+        metadata,
+        Column("id", String, primary_key=True),
+        Column("name", String),
+        Column("circle_id", Integer, nullable=False),
+        Column("latitude", Float),
+        Column("longitude", Float),
+        Column("ranking", Float),
+    )
+    metadata.create_all(engine)
+    return engine, table
+
+
+def test_sync_schools_google_for_circle_keeps_first_found_school():
+    session = FakeSession(existing={"existing-school": object()})
+
+    inserted, skipped = sync_schools_google_for_circle(
+        session=session,
+        circle_id=1,
+        results=[
+            {
+                "place_id": "new-school",
+                "name": "New School",
+                "rating": 4.7,
+                "geometry": {"location": {"lat": 37.1, "lng": 23.1}},
+            },
+            {
+                "place_id": "new-school",
+                "name": "New School Duplicate",
+                "rating": 4.2,
+                "geometry": {"location": {"lat": 38.0, "lng": 24.0}},
+            },
+            {
+                "place_id": "existing-school",
+                "name": "Existing School",
+                "rating": 4.9,
+                "geometry": {"location": {"lat": 37.2, "lng": 23.2}},
+            },
+        ],
+    )
+
+    assert inserted == 1
+    assert skipped == 2
+    assert len(session.added) == 1
+    assert session.added[0].id == "new-school"
+    assert session.added[0].circle_id == 1
+    assert session.added[0].latitude == 37.1
+    assert session.added[0].longitude == 23.1
+    assert session.added[0].ranking == 4.7
+
+
+def test_sync_schools_google_for_circle_persists_name_when_target_table_has_name_column():
+    engine, table = build_places_target_table_with_name()
+    session = Session(engine)
+
+    inserted, skipped = sync_schools_google_for_circle(
+        session=session,
+        circle_id=3,
+        target_table=table,
+        results=[
+            {
+                "place_id": "named-school",
+                "name": "Named School",
+                "rating": 4.4,
+                "geometry": {"location": {"lat": 37.5, "lng": 23.5}},
+            },
+        ],
+    )
+    row = session.execute(table.select()).one()
+
+    assert inserted == 1
+    assert skipped == 0
+    assert row.id == "named-school"
+    assert row.name == "Named School"
+    assert row.circle_id == 3
+    session.close()
+
+
+def test_sync_schools_google_keeps_first_circle_id_across_overlapping_circles():
+    engine, table = build_places_target_table()
+    session = Session(engine)
+    summary = sync_schools_google(
+        session=session,
+        geo_service=FakeSchoolGeoService(),
+        max_pages=1,
+        circles=[
+            SimpleNamespace(id=1, center_lat=37.1, center_lng=23.1, radius_m=700),
+            SimpleNamespace(id=2, center_lat=37.2, center_lng=23.2, radius_m=700),
+        ],
+        target_table=table,
+    )
+    rows = session.execute(table.select().order_by(table.c.id.asc())).all()
+
+    assert summary == {
+        "circles_processed": 2,
+        "results_seen": 3,
+        "inserted": 2,
+        "skipped": 1,
+    }
+    assert len(rows) == 2
+    assert rows[0].id == "school-a"
+    assert rows[0].circle_id == 1
+    assert rows[0].latitude == 37.11
+    assert rows[0].longitude == 23.11
+    assert rows[0].ranking == 4.5
+    assert rows[1].id == "school-b"
+    assert rows[1].circle_id == 2
+    session.close()
+
+
+def test_sync_google_places_to_table_supports_generic_field_mapping():
+    engine, table = build_places_target_table()
+    session = Session(engine)
+    summary = sync_google_places_to_table(
+        session=session,
+        geo_service=FakeSchoolGeoService(),
+        place_type="school",
+        field_map={
+            "place_id": "id",
+            "__circle_id__": "circle_id",
+            "geometry.location.lat": "latitude",
+            "geometry.location.lng": "longitude",
+            "rating": "ranking",
+        },
+        max_pages=1,
+        circles=[
+            SimpleNamespace(id=5, center_lat=37.1, center_lng=23.1, radius_m=700),
+        ],
+        target_table=table,
+    )
+    row = session.execute(table.select()).one()
+
+    assert summary == {
+        "circles_processed": 1,
+        "results_seen": 1,
+        "inserted": 1,
+        "skipped": 0,
+    }
+    assert row.id == "school-a"
+    assert row.circle_id == 5
+    assert row.latitude == 37.11
+    assert row.longitude == 23.11
+    assert row.ranking == 4.5
+    session.close()
+
+
+def test_sync_google_places_to_table_auto_maps_name_when_target_table_supports_it():
+    engine, table = build_places_target_table_with_name()
+    session = Session(engine)
+    summary = sync_google_places_to_table(
+        session=session,
+        geo_service=FakeSchoolGeoService(),
+        place_type="school",
+        field_map={
+            "place_id": "id",
+            "__circle_id__": "circle_id",
+            "geometry.location.lat": "latitude",
+            "geometry.location.lng": "longitude",
+            "rating": "ranking",
+        },
+        max_pages=1,
+        circles=[
+            SimpleNamespace(id=5, center_lat=37.1, center_lng=23.1, radius_m=700),
+        ],
+        target_table=table,
+    )
+    row = session.execute(table.select()).one()
+
+    assert summary == {
+        "circles_processed": 1,
+        "results_seen": 1,
+        "inserted": 1,
+        "skipped": 0,
+    }
+    assert row.id == "school-a"
+    assert row.name == "School A"
+    assert row.circle_id == 5
+    session.close()

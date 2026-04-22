@@ -4,19 +4,21 @@ from src.db.connection import engine
 from src.db.models import (
     RawListingIngest,
     Listing,
-    ListingGeoFeatures,
     EducationPoint,
     Sport,
-    Park
+    Park,
+    ListingGeoFeatures,
+    GeoSchoolGoogle
 )
 
 MODELS = [
     RawListingIngest,
     Listing,
-    ListingGeoFeatures,
     EducationPoint,
     Sport,
-    Park
+    Park,
+    ListingGeoFeatures,
+    GeoSchoolGoogle
 ]
 
 @pytest.fixture(scope="function")
